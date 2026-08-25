@@ -1,61 +1,35 @@
-From 010509cbff47ce4cbf01f0551cb1bffc3f9198f4 Mon Sep 17 00:00:00 2001
+From a7d5e41d4eb9a73aaf97c7c17cc518a62352232a Mon Sep 17 00:00:00 2001
 From: Liew Rui Yan <aethernet65535@gmail.com>
 Date: Tue, 25 Aug 2026 11:14:50 +0800
 Subject: [RFC PATCH] mm/damon: fix damos quota walk-position tracking
 
-Problem
-=======
+DAMOS uses charge_target_from/charge_addr_from to remember how far a
+quota-limited walk has progressed.  The current implementation has two
+problems:
 
-DAMOS remembers where its quota-limited action application has stopped
-with charge_target_from and charge_addr_from, so that the regions
-already charged in an exhausted quota window are skipped instead of
-being re-applied from the beginning of the address space in every
-window. The mechanism has several problems:
+1. Once set, the cursor unconditionally skips and resets at the last
+   region of the tracked target, so the last region can be skipped even
+   when it has not been processed.
 
- 1. Once set, the tracking unconditionally skips and resets itself at
-    the last region of the tracked target.  The last region is thus
-    skipped even if it has not been processed in the current charge
-    window.
+2. The cursor only advances when the quota becomes full.  Regions that
+   are filtered out do not move the cursor, and the scheme can remain
+   stuck on the same regions.
 
- 2. The position advances only when the quota becomes full.  Regions
-    that are filtered out do not advance it.  So, if a region is invalid
-    or is filtered out for a long time, the scheme will keep trying to
-    apply the same few regions.
+Fix this by treating the fields as a rotating walk cursor:
 
-Solution
-========
-
-- advance it once per walked region whenever a quota is set, regardless
-  of whether the region is applied or filtered out.
-- remove the unconditional last-region skip-and-reset.
-- only reset/rotate to the next valid target when fully walked the
-  region list of a target.
-
-Rename:
-- charge_{target, addr}_from -> walk_{target, addr}_from
-- damos_skip_charged_region -> damos_skip_walked_region()
-
-Note this changes the behavior beyond bug fixing:
-
-The original behavior was to allow cursor (walk_{target, addr}_from) to
-track the address of latest regions that had not been filtered out and
-were being tried apply.
-
-This patch changes the behavior so that cursor tracks the address of
-latest regions that are being checked within the quota.  In other words,
-as long as the quota is not full and the scheme can theoretically apply
-to any region, the cursor will record the latest address.
-
-The cursor now rotates through all targets continuously instead of
-restarting from address zero.  Therefore, in multi-target scenarios, it
-will let the scheme sequentially traverse multiple targets and their
-regions.
+- Advance the cursor for every region walked while a quota is set,
+  regardless of whether the region is applied or filtered out.
+- Remove the unconditional last-region reset.
+- Skip regions before the cursor, and rotate to the next valid target
+  only after the current target has been fully walked.
+- Rename charge_{target,addr}_from to walk_{target,addr}_from and
+  damos_skip_charged_region() to damos_skip_walked_region().
 
 Signed-off-by: Liew Rui Yan <aethernet65535@gmail.com>
 ---
  include/linux/damon.h |   6 +-
- mm/damon/core.c       | 139 ++++++++++++++++++++++++++++++------------
- 2 files changed, 105 insertions(+), 40 deletions(-)
+ mm/damon/core.c       | 156 +++++++++++++++++++++++++++++-------------
+ 2 files changed, 111 insertions(+), 51 deletions(-)
 
 diff --git a/include/linux/damon.h b/include/linux/damon.h
 index 0c8b7ddef9ab..5e0755ebad75 100644
@@ -75,7 +49,7 @@ index 0c8b7ddef9ab..5e0755ebad75 100644
  	/* For prioritization */
  	unsigned int min_score;
 diff --git a/mm/damon/core.c b/mm/damon/core.c
-index 644daf5a1656..3240a0918e4d 100644
+index 644daf5a1656..bbdb530513a1 100644
 --- a/mm/damon/core.c
 +++ b/mm/damon/core.c
 @@ -404,6 +404,52 @@ static bool damon_is_last_region(struct damon_region *r,
@@ -155,7 +129,7 @@ index 644daf5a1656..3240a0918e4d 100644
  				}
  			}
  		}
-@@ -2312,23 +2358,23 @@ static bool damos_valid_target(struct damon_ctx *c, struct damon_region *r,
+@@ -2312,64 +2358,54 @@ static bool damos_valid_target(struct damon_ctx *c, struct damon_region *r,
  }
  
  /*
@@ -164,30 +138,31 @@ index 644daf5a1656..3240a0918e4d 100644
 + * damos_skip_walked_region() - Check if the given region or starting part of
 + * it is already walked for the DAMOS quota.
   * @t:	The target of the region.
-  * @rp:	The pointer to the region.
+- * @rp:	The pointer to the region.
++ * @r:	The pointer to the region.
   * @s:	The scheme to be applied.
   * @min_region_sz:	minimum region size.
   *
-  * If a quota of a scheme has exceeded in a quota charge window, the scheme's
+- * If a quota of a scheme has exceeded in a quota charge window, the scheme's
 - * action would applied to only a part of the target access pattern fulfilling
 - * regions.  To avoid applying the scheme action to only already applied
 - * regions, DAMON skips applying the scheme action to the regions that charged
 - * in the previous charge window.
-+ * action would be eapplied to only a part of the target access pattern
-+ * fulfilling regions.  To avoid applying the scheme action to only already
-+ * applied regions, DAMON skips applying the scheme action to the regions that
-+ * were walked.
-  *
-  * This function checks if a given region should be skipped or not for the
+- *
+- * This function checks if a given region should be skipped or not for the
 - * reason.  If only the starting part of the region has previously charged,
-+ * reason.  If only the starting part of the region has previously walked,
-  * this function splits the region into two so that the second one covers the
+- * this function splits the region into two so that the second one covers the
 - * area that not charged in the previous charge widnow, and return true.  The
-+ * area that not walked in the previous charge window, and return true.  The
-  * caller can see the second one on the next iteration of the region walk.
-  * Note that this means the caller should use damon_for_each_region() instead
-  * of damon_for_each_region_safe().  If damon_for_each_region_safe() is used,
-@@ -2336,40 +2382,35 @@ static bool damos_valid_target(struct damon_ctx *c, struct damon_region *r,
+- * caller can see the second one on the next iteration of the region walk.
+- * Note that this means the caller should use damon_for_each_region() instead
+- * of damon_for_each_region_safe().  If damon_for_each_region_safe() is used,
+- * the second region will just be ignored.
++ * When a quota is configured, DAMON records how far it has walked so that
++ * subsequent quota windows continue from that point instead of re-applying the
++ * same regions.  This function returns true for regions that are before the
++ * recorded cursor and therefore should be skipped.  If only the starting part
++ * has been walked, the region is split so that the remaining part can be
++ * visited.
   *
   * Return: true if the region should be skipped, false otherwise.
   */
@@ -206,6 +181,9 @@ index 644daf5a1656..3240a0918e4d 100644
 -		if (r == damon_last_region(t)) {
 -			quota->charge_target_from = NULL;
 -			quota->charge_addr_from = 0;
++	if (!damos_quota_is_set(quota))
++		return false;
++
 +	/* Skip previously walked regions */
 +	if (quota->walk_target_from) {
 +		if (t != quota->walk_target_from)
@@ -240,7 +218,7 @@ index 644daf5a1656..3240a0918e4d 100644
  	}
  	return false;
  }
-@@ -2627,10 +2668,6 @@ static void damos_apply_scheme(struct damon_ctx *c, struct damon_target *t,
+@@ -2627,10 +2663,6 @@ static void damos_apply_scheme(struct damon_ctx *c, struct damon_target *t,
  		quota->total_charged_ns += timespec64_to_ns(&end) -
  			timespec64_to_ns(&begin);
  		damos_charge_quota(quota, sz, sz_applied);
@@ -251,10 +229,12 @@ index 644daf5a1656..3240a0918e4d 100644
  	}
  	if (s->action != DAMOS_STAT)
  		r->age = 0;
-@@ -2639,6 +2676,18 @@ static void damos_apply_scheme(struct damon_ctx *c, struct damon_target *t,
+@@ -2639,8 +2671,19 @@ static void damos_apply_scheme(struct damon_ctx *c, struct damon_target *t,
  	damos_update_stat(s, sz, sz_applied, sz_ops_filter_passed);
  }
  
+-static void damon_do_apply_schemes(struct damon_ctx *c,
+-				   struct damon_target *t,
 +static void damos_walk_maybe_rotate(struct damon_ctx *c,
 +				    struct damon_target *t,
 +				    struct damos *s)
@@ -267,10 +247,11 @@ index 644daf5a1656..3240a0918e4d 100644
 +	}
 +}
 +
- static void damon_do_apply_schemes(struct damon_ctx *c,
- 				   struct damon_target *t,
++static void damon_do_apply_schemes(struct damon_ctx *c, struct damon_target *t,
  				   struct damon_region *r)
-@@ -2658,18 +2707,30 @@ static void damon_do_apply_schemes(struct damon_ctx *c,
+ {
+ 	struct damos *s;
+@@ -2658,18 +2701,31 @@ static void damon_do_apply_schemes(struct damon_ctx *c,
  		if (damos_quota_is_full(quota, c->min_region_sz))
  			continue;
  
@@ -282,14 +263,14 @@ index 644daf5a1656..3240a0918e4d 100644
  			continue;
  
 +		/*
-+		 * damos_skip_walked_region() moves the cursor past a region
-+		 * that is too small to split.  If that happens for the last
-+		 * region of the target, the walk of the target is complete, so
-+		 * fall through to the target switching check below rather than
-+		 * simply continuing.
++		 * Skip regions before the cursor.  If the skip makes the cursor
++		 * reach the end of this target, rotate to the next valid target
++		 * before continuing with the next region/scheme.
 +		 */
-+		if (damos_skip_walked_region(t, r, s, c->min_region_sz))
++		if (damos_skip_walked_region(t, r, s, c->min_region_sz)) {
 +			damos_walk_maybe_rotate(c, t, s);
++			continue;
++		}
 +
  		if (damos_valid_target(c, r, s))
  			damos_apply_scheme(c, t, r, s);
@@ -300,11 +281,12 @@ index 644daf5a1656..3240a0918e4d 100644
 +		if (damos_quota_is_set(quota)) {
 +			quota->walk_target_from = t;
 +			quota->walk_addr_from = r->ar.end;
++			damos_walk_maybe_rotate(c, t, s);
 +		}
  	}
  }
  
-@@ -3241,8 +3302,10 @@ static void kdamond_apply_schemes(struct damon_ctx *c)
+@@ -3241,8 +3297,10 @@ static void kdamond_apply_schemes(struct damon_ctx *c)
  	max_region_sz = damon_region_sz_limit(c);
  	mutex_lock(&c->walk_control_lock);
  	damon_for_each_target(t, c) {

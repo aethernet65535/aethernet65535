@@ -12,21 +12,46 @@ Wait, where's done?
 
 I will delete it o(*≧▽≦)ツ
 
+But I may write [DONE] also, unlikely branch.
+
 DAMON
 =====
 
-[Z] - Cleanup: damos_adjust_quota()
+High
+----
+
+Problem which is serious.
+
+[W] - Bug: fix damos quota walk-position tracking
+    [DONE] - Feat: Change it to round-robin cursor tracking
+
+Medium
+------
+
+Once I have finished the high one.  May a real problem but not big.
+
+[Z] - Bug: fix quota could not be set to zero
 
 [Z] - Feat: add 'fallback_value' and 'hysteresis_value' to DAMOS Quota Temporal Goal
+
 It was only a matter of time before Watermarks were deprecated; these
 changes were made to allow Watermarks functionality to also be achieved
-using DAMOS Quota.
+using DAMOS Quota.  But why not high?  Because I will never use this two
+parameters, target_value is enough for me, I just want to let
+MemAvailable can always larger than 30%.
 
-[W] - [Bug: DAMOS Quota will not set quota zero even if the condition is satisfied]
-(https://elixir.bootlin.com/linux/v7.2-rc7/source/mm/damon/core.c#L2914)
 
-[W] - Bug: Fix Weird logic of DAMON Charged Region
-[W] - Cleanup: Unified damon_is_last_region()
+Low
+---
+
+Problem too small OR Not interesting OR Will have too many
+modifications OR I am lazy to touch this (likely branch).
+
+[Z] - Cleanup: damos_adjust_quota()
+[Z] - Cleanup: Unified damon_is_last_region()
+[Z] - Bug: Zero-Region Target should be invalid to apply
+[Z] - Bug: Check the return value of damon_split_region_at() (-ENOMEM)
+[Z] - Bug: damon_commit_targets(): free after clear cursor
 
 Linux-Kernel-Internals/MM/DAMON
 ===============================

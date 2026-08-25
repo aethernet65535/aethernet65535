@@ -1,7 +1,7 @@
-From 9093554fedf0c9f054cbc2e5ec507d5ca25d2801 Mon Sep 17 00:00:00 2001
+From 3335dbf66ee2d8b17d7594174d0ca72d081be7f9 Mon Sep 17 00:00:00 2001
 From: Liew Rui Yan <aethernet65535@gmail.com>
-Date: Mon, 24 Aug 2026 04:10:59 +0800
-Subject: [RFC PATCH] mm/damon: fix damos quota charge region tracking
+Date: Fri, 21 Aug 2026 23:09:44 +0800
+Subject: [PATCH 2/4] mm/damon: fix damos quota charge region tracking
 
 The DAMOS quota charge tracking uses charge_target_from and
 charge_addr_from to remember how far the quota-limited scheme walk has
@@ -39,23 +39,15 @@ cursor rather than an exact charged-bytes cursor:
 
 Signed-off-by: Liew Rui Yan <aethernet65535@gmail.com>
 ---
- include/linux/damon.h | 15 +++++++++++++++
- mm/damon/core.c       | 30 ++++++++++++++++++++++++------
- 2 files changed, 39 insertions(+), 6 deletions(-)
+ include/linux/damon.h | 14 ++++++++++++++
+ mm/damon/core.c       | 36 ++++++++++++++++++++++++------------
+ 2 files changed, 38 insertions(+), 12 deletions(-)
 
 diff --git a/include/linux/damon.h b/include/linux/damon.h
-index 0c8b7ddef9ab..ac486f3671ff 100644
+index 0c8b7ddef9ab..239e93eb6971 100644
 --- a/include/linux/damon.h
 +++ b/include/linux/damon.h
-@@ -6,6 +6,7 @@
- #ifndef _DAMON_H_
- #define _DAMON_H_
- 
-+#include "linux/list.h"
- #include <linux/math64.h>
- #include <linux/memcontrol.h>
- #include <linux/mutex.h>
-@@ -957,6 +958,20 @@ static inline unsigned long damon_sz_region(struct damon_region *r)
+@@ -957,6 +957,20 @@ static inline unsigned long damon_sz_region(struct damon_region *r)
  	return r->ar.end - r->ar.start;
  }
  
@@ -77,11 +69,11 @@ index 0c8b7ddef9ab..ac486f3671ff 100644
  	list_for_each_entry(f, &(p)->filters, list)
  
 diff --git a/mm/damon/core.c b/mm/damon/core.c
-index 644daf5a1656..4585d984e359 100644
+index 08f011c3339d..a3287422c494 100644
 --- a/mm/damon/core.c
 +++ b/mm/damon/core.c
 @@ -404,6 +404,11 @@ static bool damon_is_last_region(struct damon_region *r,
- 	return list_is_last(&r->list, &t->regions_list);
+ 	return r == damon_last_region(t);
  }
  
 +static bool damos_completely_charged(struct damos *s, struct damon_target *t)
@@ -92,19 +84,20 @@ index 644daf5a1656..4585d984e359 100644
  /**
   * damon_probe_hits_wsum() - Returns probe hits weighted sum of a region.
   * @r:		region to get the weighted sum of.
-@@ -2347,11 +2352,6 @@ static bool damos_skip_charged_region(struct damon_target *t,
+@@ -2347,11 +2352,7 @@ static bool damos_skip_charged_region(struct damon_target *t,
  	if (quota->charge_target_from) {
  		if (t != quota->charge_target_from)
  			return true;
--		if (r == damon_last_region(t)) {
+-		if (damon_is_last_region(r, t)) {
 -			quota->charge_target_from = NULL;
 -			quota->charge_addr_from = 0;
 -			return true;
 -		}
++
  		if (quota->charge_addr_from &&
  				r->ar.end <= quota->charge_addr_from)
  			return true;
-@@ -2361,8 +2361,10 @@ static bool damos_skip_charged_region(struct damon_target *t,
+@@ -2361,15 +2362,15 @@ static bool damos_skip_charged_region(struct damon_target *t,
  			sz_to_skip = ALIGN_DOWN(quota->charge_addr_from -
  					r->ar.start, min_region_sz);
  			if (!sz_to_skip) {
@@ -116,14 +109,32 @@ index 644daf5a1656..4585d984e359 100644
  				sz_to_skip = min_region_sz;
  			}
  			damon_split_region_at(t, r, sz_to_skip);
-@@ -2668,6 +2670,22 @@ static void damon_do_apply_schemes(struct damon_ctx *c,
- 		if (damos_valid_target(c, r, s))
- 			damos_apply_scheme(c, t, r, s);
+ 			return true;
+ 		}
+-		quota->charge_target_from = NULL;
+-		quota->charge_addr_from = 0;
+ 	}
+ 	return false;
+ }
+@@ -2627,10 +2628,6 @@ static void damos_apply_scheme(struct damon_ctx *c, struct damon_target *t,
+ 		quota->total_charged_ns += timespec64_to_ns(&end) -
+ 			timespec64_to_ns(&begin);
+ 		damos_charge_quota(quota, sz, sz_applied);
+-		if (damos_quota_is_full(quota, c->min_region_sz)) {
+-			quota->charge_target_from = t;
+-			quota->charge_addr_from = r->ar.end;
+-		}
+ 	}
+ 	if (s->action != DAMOS_STAT)
+ 		r->age = 0;
+@@ -2670,6 +2667,21 @@ static void damon_do_apply_schemes(struct damon_ctx *c,
  
+ 		if (damon_is_last_region(r, t))
+ 			s->stat.nr_snapshots++;
++
 +		/*
-+		 * The meanings of 'charge_{addr, target}_from' and 'charge_sz'
-+		 * are different here; the latter means "applied" size, while
-+		 * the former means "walked" address and target.
++		 * The meanings of charge and charge_sz are different here; the
++		 * latter means "applied" while the former means "walked".
 +		 */
 +		if (damos_quota_is_set(quota)) {
 +			quota->charge_target_from = t;
@@ -135,10 +146,9 @@ index 644daf5a1656..4585d984e359 100644
 +			quota->charge_target_from = damon_next_target(t, c);
 +			quota->charge_addr_from = 0;
 +		}
-+
- 		if (damon_is_last_region(r, t))
- 			s->stat.nr_snapshots++;
  	}
+ }
+ 
 -- 
 2.55.0
 

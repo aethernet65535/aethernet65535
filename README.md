@@ -2,7 +2,7 @@
 
 [DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) Contributor | Malaysia 🇲🇾
 
-Dedicated to making DAMON a mainstream distribution's run-by-default subsystem.
+DAMON is Fun.
 
 Work: No work (High school, Expected Graduation: 2027)
 
@@ -11,8 +11,6 @@ Work: No work (High school, Expected Graduation: 2027)
 ## What I work on?
 
 [DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) - A fun MM Subsystem
-
-[TODO](todo/TODO.txt) - My TODO List
 
 ---
 

@@ -12,6 +12,8 @@ Work: No work (High school, Expected Graduation: 2027)
 
 [DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) - A fun MM Subsystem
 
+[My Blog](https://aethernet65535.github.io)
+
 ---
 
 ## Tech stack

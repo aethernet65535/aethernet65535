@@ -1,18 +1,16 @@
 # Liew Rui Yan (刘睿彦)
 
-[DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) Contributor | Malaysia 🇲🇾
+[DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) Contributor
 
-DAMON is Fun.
-
-Work: No work (High school, Expected Graduation: 2027)
+Everyday 活在疯狂世界，活在美好的明天。
 
 ---
 
 ## What I work on?
 
-[DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) - A fun MM Subsystem
+[DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) - A Fun MM Subsystem
 
-[My Blog](https://aethernet65535.github.io)
+[My Blog](https://aethernet65535.github.io) - More Information of Me
 
 ---
 

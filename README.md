@@ -8,7 +8,7 @@ Everyday 活在疯狂世界，活在美好的明天。
 
 ## What I work on?
 
-[DAMON (Data Access MONitor)](https://kernel-internals.org/mm/damon) - A Fun MM Subsystem
+[DAMON (Data Access MONitor)](https://docs.kernel.org/admin-guide/mm/damon) - A Fun MM Subsystem
 
 [My Blog](https://aethernet65535.github.io) - More Information of Me
 
